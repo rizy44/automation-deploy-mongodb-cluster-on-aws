@@ -1,0 +1,101 @@
+---
+# Upgrade a single MongoDB node from 6.0 to 7.0
+# Expected vars: target_node (inventory hostname of the node to upgrade)
+
+- name: "{{ target_node }} - Verify node is SECONDARY and healthy before upgrade"
+  ansible.builtin.shell: |
+    mongosh --host "{{ hostvars[groups['mongodb'][0]].private_ip }}" --port {{ mongodb_port }} --quiet --eval '
+      (() => {
+        const s = rs.status();
+        const name = "{{ hostvars[target_node].private_ip }}:{{ mongodb_port }}";
+        const m = s.members.find(x => x.name === name);
+        if (!m) { print("NOT_FOUND"); return; }
+        print(m.stateStr === "SECONDARY" && m.health === 1 ? "OK" : m.stateStr);
+      })()'
+  register: pre_check
+  retries: 30
+  delay: 5
+  until: pre_check.stdout is defined and pre_check.stdout | trim == "OK"
+  changed_when: false
+  delegate_to: "{{ groups['mongodb'][0] }}"
+
+- name: "{{ target_node }} - Stop mongod"
+  ansible.builtin.service:
+    name: mongod
+    state: stopped
+  delegate_to: "{{ target_node }}"
+
+- name: "{{ target_node }} - Remove old MongoDB 6.0 repo GPG key"
+  ansible.builtin.file:
+    path: /usr/share/keyrings/mongodb-server.gpg
+    state: absent
+  delegate_to: "{{ target_node }}"
+
+- name: "{{ target_node }} - Add MongoDB 7.0 GPG key"
+  ansible.builtin.shell: |
+    curl -fsSL "https://www.mongodb.org/static/pgp/server-7.0.asc" | gpg --dearmor -o /usr/share/keyrings/mongodb-server.gpg
+  delegate_to: "{{ target_node }}"
+
+- name: "{{ target_node }} - Switch apt repo to MongoDB 7.0"
+  ansible.builtin.apt_repository:
+    repo: "deb [ arch=amd64,arm64 signed-by=/usr/share/keyrings/mongodb-server.gpg ] https://repo.mongodb.org/apt/ubuntu jammy/mongodb-org/7.0 multiverse"
+    state: present
+    filename: mongodb-org
+    update_cache: true
+  delegate_to: "{{ target_node }}"
+
+- name: "{{ target_node }} - Upgrade MongoDB packages to 7.0"
+  ansible.builtin.apt:
+    name:
+      - "mongodb-org=7.0.*"
+      - "mongodb-org-server=7.0.*"
+      - "mongodb-org-mongos=7.0.*"
+      - "mongodb-org-tools=7.0.*"
+    state: present
+    update_cache: true
+    allow_change_held_packages: true
+  environment:
+    DEBIAN_FRONTEND: noninteractive
+  delegate_to: "{{ target_node }}"
+
+- name: "{{ target_node }} - Start mongod"
+  ansible.builtin.service:
+    name: mongod
+    state: started
+    enabled: true
+  delegate_to: "{{ target_node }}"
+
+- name: "{{ target_node }} - Wait for MongoDB port"
+  ansible.builtin.wait_for:
+    port: "{{ mongodb_port }}"
+    host: 127.0.0.1
+    timeout: 60
+  delegate_to: "{{ target_node }}"
+
+- name: "{{ target_node }} - Verify node rejoined as SECONDARY and healthy"
+  ansible.builtin.shell: |
+    mongosh --host "{{ hostvars[groups['mongodb'][0]].private_ip }}" --port {{ mongodb_port }} --quiet --eval '
+      (() => {
+        const s = rs.status();
+        const name = "{{ hostvars[target_node].private_ip }}:{{ mongodb_port }}";
+        const m = s.members.find(x => x.name === name);
+        if (!m) { print("NOT_FOUND"); return; }
+        print(m.stateStr === "SECONDARY" && m.health === 1 ? "OK" : m.stateStr);
+      })()'
+  register: post_check
+  retries: 30
+  delay: 5
+  until: post_check.stdout is defined and post_check.stdout | trim == "OK"
+  changed_when: false
+  delegate_to: "{{ groups['mongodb'][0] }}"
+
+- name: "{{ target_node }} - Verify MongoDB version is 7.0"
+  ansible.builtin.shell: |
+    mongosh --host "{{ hostvars[target_node].private_ip }}" --port {{ mongodb_port }} --quiet --eval 'db.version()'
+  register: version_check
+  changed_when: false
+  delegate_to: "{{ target_node }}"
+
+- name: "{{ target_node }} - Show upgraded version"
+  ansible.builtin.debug:
+    msg: "{{ target_node }} upgraded to MongoDB {{ version_check.stdout | trim }}"

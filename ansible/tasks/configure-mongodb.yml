@@ -1,0 +1,37 @@
+---
+- name: Create MongoDB data directory
+  ansible.builtin.file:
+    path: "{{ mongodb_datadir }}"
+    state: directory
+    owner: mongodb
+    group: mongodb
+    mode: "0755"
+
+- name: Create MongoDB log directory
+  ansible.builtin.file:
+    path: "{{ mongodb_logpath | dirname }}"
+    state: directory
+    owner: mongodb
+    group: mongodb
+    mode: "0755"
+
+- name: Deploy mongod.conf from template
+  ansible.builtin.template:
+    src: ../templates/mongod.conf.j2
+    dest: /etc/mongod.conf
+    owner: root
+    group: root
+    mode: "0644"
+  notify: restart mongod
+
+- name: Ensure mongod is started and enabled
+  ansible.builtin.service:
+    name: mongod
+    state: started
+    enabled: true
+
+- name: Wait for MongoDB port to be reachable
+  ansible.builtin.wait_for:
+    port: "{{ mongodb_port }}"
+    host: 127.0.0.1
+    timeout: 60

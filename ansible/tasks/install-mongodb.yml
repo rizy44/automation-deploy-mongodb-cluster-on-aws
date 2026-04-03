@@ -1,0 +1,35 @@
+---
+- name: Install prerequisite packages
+  ansible.builtin.apt:
+    name:
+      - gnupg
+      - curl
+      - ca-certificates
+      - python3-pymongo
+    state: present
+    update_cache: true
+
+- name: Add MongoDB GPG key
+  ansible.builtin.shell: |
+    curl -fsSL "{{ mongodb_repo_key_url }}" | gpg --dearmor -o /usr/share/keyrings/mongodb-server.gpg
+  args:
+    creates: /usr/share/keyrings/mongodb-server.gpg
+
+- name: Add MongoDB apt repository
+  ansible.builtin.apt_repository:
+    repo: "deb [ arch=amd64,arm64 signed-by=/usr/share/keyrings/mongodb-server.gpg ] {{ mongodb_repo_url }} {{ mongodb_repo_component }} multiverse"
+    state: present
+    filename: mongodb-org
+    update_cache: true
+
+- name: Install MongoDB packages
+  ansible.builtin.apt:
+    name:
+      - "mongodb-org={{ mongodb_package_version }}"
+      - "mongodb-org-server={{ mongodb_package_version }}"
+      - "mongodb-org-mongos={{ mongodb_package_version }}"
+      - "mongodb-org-tools={{ mongodb_package_version }}"
+    state: present
+    update_cache: true
+  environment:
+    DEBIAN_FRONTEND: noninteractive

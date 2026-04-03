@@ -1,0 +1,13 @@
+---
+mongodb_replset_name: "rs0"
+mongodb_port: 27017
+mongodb_bind_ip: "0.0.0.0"
+mongodb_datadir: "/var/lib/mongodb"
+mongodb_logpath: "/var/log/mongodb/mongod.log"
+
+mongodb_major_version: "6.0"
+mongodb_package_version: "6.0.*"
+
+mongodb_repo_key_url: "https://www.mongodb.org/static/pgp/server-{{ mongodb_major_version }}.asc"
+mongodb_repo_url: "https://repo.mongodb.org/apt/ubuntu"
+mongodb_repo_component: "jammy/mongodb-org/{{ mongodb_major_version }}"

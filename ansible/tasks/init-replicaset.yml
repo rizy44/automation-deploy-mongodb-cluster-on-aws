@@ -1,0 +1,54 @@
+---
+- name: Check if replica set is already initialized
+  ansible.builtin.command: >
+    mongosh --host 127.0.0.1 --port {{ mongodb_port }} --quiet
+    --eval "try { rs.status().ok } catch(e) { 0 }"
+  register: rs_check
+  changed_when: false
+  failed_when: false
+
+- name: Build replica set members JSON
+  ansible.builtin.set_fact:
+    rs_members: >-
+      [
+      {% for host in groups['mongodb'] %}
+        { "_id": {{ loop.index0 }}, "host": "{{ hostvars[host].private_ip }}:{{ mongodb_port }}" }{{ "," if not loop.last else "" }}
+      {% endfor %}
+      ]
+
+- name: Initialize replica set
+  ansible.builtin.command: >
+    mongosh --host 127.0.0.1 --port {{ mongodb_port }} --quiet --eval
+    'rs.initiate({ _id: "{{ mongodb_replset_name }}", members: {{ rs_members | replace("\n","") | replace(" ","") }} })'
+  when: rs_check.stdout | default("0") | trim != "1"
+  register: rs_init_result
+
+- name: Display rs.initiate() result
+  ansible.builtin.debug:
+    var: rs_init_result.stdout_lines
+  when: rs_init_result is defined and rs_init_result.stdout_lines is defined
+
+- name: Wait for replica set to elect a PRIMARY
+  ansible.builtin.command: >
+    mongosh --host 127.0.0.1 --port {{ mongodb_port }} --quiet --eval
+    "JSON.stringify({ ok: rs.status().ok, primary: rs.status().members.filter(m => m.stateStr === 'PRIMARY').length, total: rs.status().members.length })"
+  register: rs_health
+  retries: 30
+  delay: 5
+  until: >
+    rs_health.stdout is defined and
+    '"ok":1' in rs_health.stdout and
+    '"primary":1' in rs_health.stdout and
+    '"total":5' in rs_health.stdout
+  changed_when: false
+
+- name: Display final replica set status
+  ansible.builtin.command: >
+    mongosh --host 127.0.0.1 --port {{ mongodb_port }} --quiet --eval
+    "printjson(rs.status().members.map(m => ({ name: m.name, state: m.stateStr, health: m.health })))"
+  register: rs_final_status
+  changed_when: false
+
+- name: Show replica set members
+  ansible.builtin.debug:
+    var: rs_final_status.stdout_lines

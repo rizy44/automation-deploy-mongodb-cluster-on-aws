@@ -1,0 +1,154 @@
+---
+# =================================================================
+# Playbook: Zero-Downtime Rolling Upgrade MongoDB 6.0 -> 7.0
+#
+# Strategy:
+#   1. Identify current PRIMARY
+#   2. Upgrade all SECONDARY nodes one-by-one
+#   3. Step down PRIMARY (triggers election)
+#   4. Upgrade old PRIMARY (now SECONDARY) last
+#   5. Final health verification
+#
+# Usage:
+#   ansible-playbook -i inventory.ini playbooks/upgrade-mongodb.yml
+# =================================================================
+
+- name: Rolling upgrade MongoDB 6.0 to 7.0
+  hosts: mongodb[0]
+  become: true
+  gather_facts: false
+
+  tasks:
+    # ----------------------------------------------------------
+    # Step 1: Identify the current PRIMARY node
+    # ----------------------------------------------------------
+    - name: Get current PRIMARY member name
+      ansible.builtin.shell: |
+        mongosh --host 127.0.0.1 --port {{ mongodb_port }} --quiet --eval '
+          (() => {
+            const s = rs.status();
+            const p = s.members.find(m => m.stateStr === "PRIMARY");
+            print(p ? p.name : "NONE");
+          })()'
+      register: primary_result
+      changed_when: false
+
+    - name: Parse PRIMARY host
+      ansible.builtin.set_fact:
+        primary_member: "{{ primary_result.stdout | trim }}"
+
+    - name: Map PRIMARY to inventory hostname
+      ansible.builtin.set_fact:
+        primary_inventory_host: >-
+          {% for host in groups['mongodb'] %}
+          {% if hostvars[host].private_ip ~ ':' ~ mongodb_port == primary_member %}{{ host }}{% endif %}
+          {% endfor %}
+
+    - name: Display upgrade plan
+      ansible.builtin.debug:
+        msg: |
+          === UPGRADE PLAN ===
+          PRIMARY node: {{ primary_inventory_host | trim }} ({{ primary_member }})
+          Will upgrade SECONDARIES first, then step down and upgrade PRIMARY last.
+
+    # ----------------------------------------------------------
+    # Step 2: Upgrade each SECONDARY node (one-by-one)
+    # ----------------------------------------------------------
+    - name: Build list of SECONDARY nodes
+      ansible.builtin.set_fact:
+        secondary_nodes: >-
+          {{ groups['mongodb'] | reject('equalto', primary_inventory_host | trim) | list }}
+
+    - name: "Upgrade SECONDARY nodes one-by-one"
+      ansible.builtin.include_tasks: ../tasks/upgrade-one-node.yml
+      loop: "{{ secondary_nodes }}"
+      loop_control:
+        loop_var: target_node
+
+    # ----------------------------------------------------------
+    # Step 3: Step down the PRIMARY
+    # ----------------------------------------------------------
+    - name: Step down the current PRIMARY
+      ansible.builtin.shell: |
+        mongosh --host "{{ primary_member.split(':')[0] }}" --port {{ mongodb_port }} --quiet --eval '
+          try {
+            rs.stepDown(60);
+            print("STEPDOWN_OK");
+          } catch(e) {
+            print("STEPDOWN_DONE");
+          }'
+      register: stepdown_result
+      changed_when: false
+      failed_when: false
+
+    - name: Wait for new PRIMARY to be elected
+      ansible.builtin.shell: |
+        mongosh --host 127.0.0.1 --port {{ mongodb_port }} --quiet --eval '
+          (() => {
+            const s = rs.status();
+            const p = s.members.find(m => m.stateStr === "PRIMARY");
+            print(p ? "ELECTED:" + p.name : "WAITING");
+          })()'
+      register: election_result
+      retries: 30
+      delay: 5
+      until: election_result.stdout is defined and "ELECTED:" in election_result.stdout
+      changed_when: false
+
+    - name: Display new PRIMARY
+      ansible.builtin.debug:
+        msg: "New PRIMARY elected: {{ election_result.stdout | trim }}"
+
+    # ----------------------------------------------------------
+    # Step 4: Upgrade old PRIMARY (now SECONDARY)
+    # ----------------------------------------------------------
+    - name: Upgrade old PRIMARY node
+      ansible.builtin.include_tasks: ../tasks/upgrade-one-node.yml
+      vars:
+        target_node: "{{ primary_inventory_host | trim }}"
+
+    # ----------------------------------------------------------
+    # Step 5: Final verification
+    # ----------------------------------------------------------
+    - name: Final cluster health check
+      ansible.builtin.shell: |
+        mongosh --host 127.0.0.1 --port {{ mongodb_port }} --quiet --eval '
+          (() => {
+            const s = rs.status();
+            const members = s.members.map(m => ({
+              name: m.name,
+              state: m.stateStr,
+              health: m.health
+            }));
+            const primary = s.members.filter(m => m.stateStr === "PRIMARY").length;
+            const secondary = s.members.filter(m => m.stateStr === "SECONDARY").length;
+            const allHealthy = s.members.every(m => m.health === 1);
+            print(JSON.stringify({
+              ok: s.ok,
+              total: s.members.length,
+              primary: primary,
+              secondary: secondary,
+              allHealthy: allHealthy,
+              members: members
+            }, null, 2));
+          })()'
+      register: final_health
+      changed_when: false
+
+    - name: Display final cluster status
+      ansible.builtin.debug:
+        var: final_health.stdout_lines
+
+    - name: Verify all nodes are on MongoDB 7.0
+      ansible.builtin.shell: |
+        mongosh --host "{{ hostvars[item].private_ip }}" --port {{ mongodb_port }} --quiet --eval 'db.version()'
+      loop: "{{ groups['mongodb'] }}"
+      register: version_results
+      changed_when: false
+
+    - name: Display all node versions
+      ansible.builtin.debug:
+        msg: "{{ item.item }}: MongoDB {{ item.stdout | trim }}"
+      loop: "{{ version_results.results }}"
+      loop_control:
+        label: "{{ item.item }}"

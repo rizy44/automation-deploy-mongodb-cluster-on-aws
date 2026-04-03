@@ -1,0 +1,116 @@
+---
+# =================================================================
+# Playbook: Verify MongoDB Replica Set Cluster Health
+#
+# Usage:
+#   ansible-playbook -i inventory.ini playbooks/verify-cluster.yml
+# =================================================================
+
+- name: Verify MongoDB cluster health
+  hosts: mongodb[0]
+  become: true
+  gather_facts: false
+
+  tasks:
+    - name: Get replica set status
+      ansible.builtin.shell: |
+        mongosh --host 127.0.0.1 --port {{ mongodb_port }} --quiet --eval '
+          (() => {
+            const s = rs.status();
+            const result = {
+              replSetName: s.set,
+              ok: s.ok,
+              totalMembers: s.members.length,
+              members: s.members.map(m => ({
+                name: m.name,
+                stateStr: m.stateStr,
+                health: m.health,
+                uptime: m.uptime + "s",
+                optimeDate: m.optimeDate
+              }))
+            };
+            print(JSON.stringify(result, null, 2));
+          })()'
+      register: rs_status
+      changed_when: false
+
+    - name: Display replica set status
+      ansible.builtin.debug:
+        var: rs_status.stdout_lines
+
+    - name: Get replica set configuration
+      ansible.builtin.shell: |
+        mongosh --host 127.0.0.1 --port {{ mongodb_port }} --quiet --eval '
+          printjson(rs.conf().members.map(m => ({ _id: m._id, host: m.host, priority: m.priority, votes: m.votes })))'
+      register: rs_conf
+      changed_when: false
+
+    - name: Display replica set config
+      ansible.builtin.debug:
+        var: rs_conf.stdout_lines
+
+- name: Check MongoDB version on each node
+  hosts: mongodb
+  become: true
+  gather_facts: false
+
+  tasks:
+    - name: Get MongoDB version
+      ansible.builtin.shell: |
+        mongosh --host 127.0.0.1 --port {{ mongodb_port }} --quiet --eval 'db.version()'
+      register: mongo_version
+      changed_when: false
+
+    - name: Display version
+      ansible.builtin.debug:
+        msg: "{{ inventory_hostname }} ({{ private_ip }}): MongoDB v{{ mongo_version.stdout | trim }}"
+
+    - name: Get node state in replica set
+      ansible.builtin.shell: |
+        mongosh --host 127.0.0.1 --port {{ mongodb_port }} --quiet --eval '
+          (() => {
+            try {
+              const s = rs.status();
+              const me = s.members.find(m => m.self);
+              print(me ? me.stateStr : "UNKNOWN");
+            } catch(e) { print("ERROR: " + e.message); }
+          })()'
+      register: node_state
+      changed_when: false
+
+    - name: Display node role
+      ansible.builtin.debug:
+        msg: "{{ inventory_hostname }}: {{ node_state.stdout | trim }}"
+
+- name: Summary check
+  hosts: mongodb[0]
+  become: true
+  gather_facts: false
+
+  tasks:
+    - name: Health assertion
+      ansible.builtin.shell: |
+        mongosh --host 127.0.0.1 --port {{ mongodb_port }} --quiet --eval '
+          (() => {
+            const s = rs.status();
+            const checks = {
+              rsOk: s.ok === 1,
+              memberCount: s.members.length === 5,
+              hasPrimary: s.members.filter(m => m.stateStr === "PRIMARY").length === 1,
+              allHealthy: s.members.every(m => m.health === 1),
+              allReady: s.members.every(m => ["PRIMARY","SECONDARY"].includes(m.stateStr))
+            };
+            const passed = Object.values(checks).every(v => v === true);
+            print(JSON.stringify({ passed: passed, checks: checks }, null, 2));
+          })()'
+      register: health_assertion
+      changed_when: false
+
+    - name: Display health check result
+      ansible.builtin.debug:
+        var: health_assertion.stdout_lines
+
+    - name: Fail if cluster is not healthy
+      ansible.builtin.fail:
+        msg: "CLUSTER IS NOT HEALTHY! Check the output above."
+      when: "'\"passed\": true' not in health_assertion.stdout"

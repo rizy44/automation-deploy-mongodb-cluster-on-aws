@@ -1,0 +1,34 @@
+---
+# =================================================================
+# Playbook: Deploy MongoDB 6.0 Replica Set (rs0) across 5 nodes
+#
+# Usage:
+#   ansible-playbook -i inventory.ini playbooks/deploy-mongodb.yml
+# =================================================================
+
+- name: Install and configure MongoDB on all nodes
+  hosts: mongodb
+  become: true
+  gather_facts: true
+
+  handlers:
+    - name: restart mongod
+      ansible.builtin.service:
+        name: mongod
+        state: restarted
+
+  tasks:
+    - name: Include install tasks
+      ansible.builtin.include_tasks: ../tasks/install-mongodb.yml
+
+    - name: Include configure tasks
+      ansible.builtin.include_tasks: ../tasks/configure-mongodb.yml
+
+- name: Initialize Replica Set from first node
+  hosts: mongodb[0]
+  become: true
+  gather_facts: false
+
+  tasks:
+    - name: Include replica set initialization
+      ansible.builtin.include_tasks: ../tasks/init-replicaset.yml

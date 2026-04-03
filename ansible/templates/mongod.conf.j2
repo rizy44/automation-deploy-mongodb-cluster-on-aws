@@ -1,0 +1,14 @@
+storage:
+  dbPath: {{ mongodb_datadir }}
+
+systemLog:
+  destination: file
+  logAppend: true
+  path: {{ mongodb_logpath }}
+
+net:
+  port: {{ mongodb_port }}
+  bindIp: {{ mongodb_bind_ip }}
+
+replication:
+  replSetName: {{ mongodb_replset_name }}

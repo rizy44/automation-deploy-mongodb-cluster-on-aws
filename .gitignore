@@ -1,0 +1,20 @@
+﻿# Terraform
+**/.terraform/*
+*.tfstate
+*.tfstate.*
+*.tfvars.local
+crash.log
+*.tfplan
+
+# Keys and secrets
+*.pem
+*.key
+
+# Generated inventory
+ansible/inventory.ini
+
+# OS/editor
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
