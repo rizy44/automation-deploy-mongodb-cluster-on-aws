@@ -143,30 +143,12 @@ resource "aws_security_group" "mongodb" {
 }
 
 # -------------------------------------------------------
-# AMI - Ubuntu 22.04 LTS
-# -------------------------------------------------------
-data "aws_ami" "ubuntu" {
-  most_recent = true
-  owners      = ["099720109477"] # Canonical
-
-  filter {
-    name   = "name"
-    values = ["ubuntu/images/hvm-ssd/ubuntu-jammy-22.04-amd64-server-*"]
-  }
-
-  filter {
-    name   = "state"
-    values = ["available"]
-  }
-}
-
-# -------------------------------------------------------
 # EC2 Instances (5 MongoDB nodes)
 # -------------------------------------------------------
 resource "aws_instance" "mongodb" {
   count = var.node_count
 
-  ami                    = data.aws_ami.ubuntu.id
+  ami                    = var.ubuntu_ami_id
   instance_type          = var.instance_type
   key_name               = aws_key_pair.mongodb.key_name
   subnet_id              = aws_subnet.public.id

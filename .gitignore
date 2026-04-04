@@ -18,3 +18,5 @@ ansible/inventory.ini
 Thumbs.db
 .vscode/
 .idea/
+
+aws/
