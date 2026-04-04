@@ -191,7 +191,7 @@ Nguyên nhân: Lệnh use testdb là một "từ khóa hỗ trợ" (helper) củ
 Cách khắc phục: Thay vì dùng use testdb; bên trong --eval, em sẽ truyền thẳng tên database testdb ra bên ngoài lệnh mongosh. Đồng thời, ở các bản MongoDB mới, rs.secondaryOk() đã lỗi thời, dùng db.getMongo().setReadPref('secondary').
 
 Sửa:
-leehj ghi trên mongo1 
+bash ghi trên mongo1 
 ```bash
 ansible -i inventory.ini mongo1 -m shell -a 'mongosh testdb --quiet --eval "db.smoke.insertOne({source: \"cli\", ts: new Date()}); printjson(db.smoke.find().sort({_id:-1}).limit(1).toArray())"'
 ```
@@ -215,7 +215,7 @@ mongo3 | CHANGED | rc=0 >>
     ts: ISODate('2026-04-04T04:14:21.467Z')
   }
 ]
-### Test PRIMARY chết cà chuyển sang node khác làm PRIMARY
+### Test PRIMARY chết và chuyển sang node khác làm PRIMARY
 Lên aws console tắt mongo1
 ![alt text](asset/aws-mongo1-die.png)
 chạy lệnh verify nhưng bỏ mongo1 ra vì đã stop rồi
